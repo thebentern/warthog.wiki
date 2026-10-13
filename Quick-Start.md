@@ -12,10 +12,14 @@ and **GND** pads. Skipping this produces resets that look like firmware bugs.
 ## 2. Install the toolchain
 
 ```bash
-pip install platformio
+pip install platformio==6.1.19
 git clone https://github.com/thebentern/warthog.git
 cd warthog
 ```
+
+PlatformIO 6.2 does not build this project from a fresh install: it adds SCons 4.11.1 beside
+the 4.8.1 the pinned pioarduino platform installs, and the build stops with
+`No module named 'SCons.Tool.FortranCommon'`.
 
 ## 3. Choose a build
 
@@ -25,7 +29,7 @@ baked into the image:
 ```bash
 pio run -e warthog-us      # 902–928 MHz
 pio run -e warthog-eu      # 863–868 MHz
-pio run -e warthog-jp      # 916.5–927.5 MHz
+pio run -e warthog-jp      # 920.5–927.5 MHz
 pio run -e warthog-kr      # 917.5–923.5 MHz
 pio run -e warthog-au
 ```
@@ -33,10 +37,24 @@ pio run -e warthog-au
 For a peer-to-peer mesh instead of a station uplink, build
 `warthog-mesh-smoke` and read [Mesh Mode](Mesh-Mode) first.
 
+> **A region env can join a mesh at runtime** — `AT+MESHEN=1`, then
+> `AT+RESET`. Mesh ID, passphrase and channel are set the same way
+> (`AT+MESHID=`, `AT+MESHPASS=`, `AT+MESHCHAN=`); all persist to NVS.
+>
+> **A region build ships with no channel pinned** — it carries the whole
+> country list, so its operating channel is neither chosen nor observable, and
+> meeting a mesh on it is luck. Pin one to match your peer:
+> `AT+MESHCHAN=<chan>,<freq_hz>,<gclass>,<sclass>,<bw>`, then `AT+RESET`. The
+> channel must exist in the country's regulatory table; one that does not is
+> refused and logged rather than forced. `AT+MESHCFG?` reports what actually
+> applied. See [Mesh Mode](Mesh-Mode).
+
 ## 4. Flash
 
-The HaLow add-on uses USB-OTG, so the usual auto-reset does not work. Put the
-board in download mode by hand:
+The Warthog firmware runs its console and USB network on USB-OTG (TinyUSB), so
+`esptool` cannot reset the board into download mode over DTR/RTS. Put the board
+in download mode by hand (a board already running Warthog can take `AT+DLMODE`
+instead; see [Flashing](Flashing#reflashing-a-running-board)):
 
 **Hold BOOT → tap RESET → release BOOT**, then:
 
@@ -57,13 +75,15 @@ AT
 OK
 
 AT+VERSION?
-+VERSION: warthog 0.1.0-dev
++VERSION: warthog 7f6599f
 OK
 
 AT+STATUS?
 +HALOW: ip=... gw=...
-+USB: ip=192.168.4.1 mounted=1
++USB: ip=192.168.4.1 mounted=1 tx=... drop=...
++USBNET: tx_queued=... txq=... ...
 +AP: ip=192.168.5.1
++DNS: offered=1.1.1.1
 OK
 ```
 
