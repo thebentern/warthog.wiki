@@ -10,29 +10,30 @@ deployments, convoys, anything that has to come up on its own.
 ## Building for mesh
 
 Mesh is mutually exclusive with station mode, but it is a runtime choice (the mesh envs force it on, so `AT+MESHEN=0` does nothing there):
-`AT+MESHEN=1` then `AT+RESET` turns it on for any build, region images
-included. The mesh envs exist because they pin a channel and fix the identity
-at build time, so a bench of boards agrees with no configuration at all:
+`AT+MESHEN=1` then `AT+RESET` turns it on for any build, `warthog-station`
+included. The mesh envs exist because they fix the identity at build time, so a
+bench of boards agrees with no configuration at all:
 
 ```bash
 pio run -e warthog-mesh-smoke -t upload
 ```
 
-The env pins the radio to one S1G channel and sets the mesh identity by default (`AT+MESHCHAN=` and `AT+MESHID=` override both), so nodes
-agree with no configuration at all. **These settings must be identical on every
+With mesh on, every image pins the radio to one S1G channel, the region's default (`AT+MESHCHAN=` overrides it), and the mesh envs set mesh ID `halowmesh` (`WARTHOG_MESH_ID`; `AT+MESHID=` overrides it). **These settings must be identical on every
 node in the mesh.** A mismatch produces no peers; after about 20 s without one
 the node logs a `NOT PEERED` error listing these values, repeated about every
-60 s, and `AT+MESHCFG?` reports them too:
+60 s, and `AT+MESHCFG?` reports them too.
 
-| Flag | Default |
-|---|---|
-| `WARTHOG_MESH_ID` | `halowmesh` |
-| `WARTHOG_PIN_S1G_CHAN` | `42` |
-| `WARTHOG_PIN_S1G_FREQ_HZ` | `923000000` |
-| `WARTHOG_PIN_S1G_BW_MHZ` | `2` |
-| `WARTHOG_PIN_S1G_GLOBAL_OP_CLASS` | `69` |
+Default mesh channel per region (`AT+REGION`; none stored: US):
 
-Channel 42 at 2 MHz is what the mesh envs pin; a region image switched on with `AT+MESHEN=1` pins no channel and uses mesh ID `warthog-mesh-test` until `AT+MESHCHAN=` and `AT+MESHID=` set them. It must match your peer
+| Region | Channel | Frequency | Bandwidth | Classes (global/S1G) |
+|---|---|---|---|---|
+| US | 42 | 923.0 MHz | 2 MHz | 69/2 |
+| AU | 41 | 922.5 MHz | 2 MHz | 51/23 |
+| JP | 2 | 923.5 MHz | 2 MHz | 64/9 |
+| KR | 10 | 922.5 MHz | 2 MHz | 75/15 |
+| NZ | 38 | 921.0 MHz | 2 MHz | 69/27 |
+
+US ch42 is OpenMANET's US default. The station image uses mesh ID `warthog-mesh-test` until `AT+MESHID=` sets one. The channel must match your peer
 exactly — read the peer's actual setting rather than assuming a default; see
 [OpenMANET Interop](OpenMANET-Interop).
 
@@ -384,40 +385,29 @@ pio run -e warthog-mesh-sae -t upload
 ```
 
 > **Mesh ID, passphrase and mesh mode are runtime settings.** `AT+MESHEN=1`
-> turns mesh on (any build, including the region envs; the mesh envs force it
+> turns mesh on (any build, including `warthog-station`; the mesh envs force it
 > on, so `AT+MESHEN=0` does nothing there), `AT+MESHID=<id>` and
 > `AT+MESHPASS=<pass>` set the credentials. All persist to NVS and take effect
 > on the next boot. `AT+MESHPASS?` reports only the length, deliberately.
 >
 > **Channel is settable too, as a set:**
-> `AT+MESHCHAN=42,923000000,69,2,2` then `AT+RESET`. Read it back with
-> `AT+MESHCHAN?` — it reports `applied=yes|NO`. A set the regulatory
-> table refuses is discarded at boot and the radio falls back (to the build-time
-> pin on a mesh env, to the full country list on a region env), so it reads back
-> as `build-time pin`, not as the set you stored; that is the usual cause of
-> "peers with nothing and looks like a range problem". On a mesh env, `NO` beside
-> `build-time pin` means the build's own pin was refused, which
-> `AT+MESHCHAN=default` does not fix. `AT+MESHCHAN=default` restores the
-> build-time pin on a mesh env, and on a region env returns the radio to the
-> full country list.
+> `AT+MESHCHAN=42,923000000,69,2,2` then `AT+RESET`. The set must be an in-band
+> row of the region's table on all five values, and not a row Morse flags as
+> possibly non-compliant, or `AT+MESHCHAN=` refuses it with the reason; send
+> `AT+REGION=` first. At boot a stored set is used when its frequency, channel
+> and bandwidth match a row, with that row's classes, EIRP and duty cycle. After
+> a region change a set not in the new table is kept but not used
+> (`src=default+stored-refused`). `AT+MESHCHAN=default` returns to the region
+> default. Read it back with `AT+MESHCHAN?`: `applied=yes|NO` and `src=`.
 >
-> **The mesh envs pin a channel; the region envs do not.** A region build
-> carries the whole country list, so until you set `AT+MESHCHAN=` its operating
-> channel is neither chosen nor observable — pin one before expecting it to
-> meet a mesh. `AT+MESHCFG?` reports the channel that actually applied, which
-> is not the same thing as the one configured.
+> **Every image pins one channel when mesh is on.** With mesh off the station
+> holds the country's whole list unless a stored set pins it. `AT+MESHCFG?`
+> reports the channel that actually applied.
 >
-> **Region is still build-time.** The mesh envs hard-code `WARTHOG_REGION_US` and pin
-> the radio to S1G channel 42 (923.0 MHz, 2 MHz, global op class 69). That
-> matches OpenMANET's US default, which is why it is the default here. Outside
-> the US, or against a peer on another channel, override the pin — the five
+> **Region is runtime:** `AT+REGION=<CC>`, then `AT+MESHCHAN=<a row of that
+> table>` if the peer is not on the region default, then `AT+RESET`. The five
 > values move together, because operating class and bandwidth belong to the
-> channel and a mismatch peers with nothing while looking like a radio fault:
->
-> ```bash
-> PLATFORMIO_BUILD_FLAGS='-UWARTHOG_REGION_US -DWARTHOG_REGION_EU=1 -UWARTHOG_PIN_S1G_CHAN -DWARTHOG_PIN_S1G_CHAN=<ch> -UWARTHOG_PIN_S1G_FREQ_HZ -DWARTHOG_PIN_S1G_FREQ_HZ=<hz> -UWARTHOG_PIN_S1G_GLOBAL_OP_CLASS -DWARTHOG_PIN_S1G_GLOBAL_OP_CLASS=<n> -UWARTHOG_PIN_S1G_OP_CLASS -DWARTHOG_PIN_S1G_OP_CLASS=<s1g-class> -UWARTHOG_PIN_S1G_BW_MHZ -DWARTHOG_PIN_S1G_BW_MHZ=<mhz>' \
->   pio run -e warthog-mesh-sae
-> ```
+> channel and a mismatch peers with nothing while looking like a radio fault.
 >
 > Take the values from your peer: `morse_cli -i wlh0 channel` on an OpenMANET
 > node prints the operating frequency, bandwidth and primary width it is
@@ -637,19 +627,24 @@ open mesh one peering link per peer.
 
 ## Chip restarts
 
-morselib checks the HaLow chip every 90 s, and at once after bus errors. When a
-check fails it pauses TX, reloads the chip's firmware and puts back what the
-node had in the chip. Under a mesh it sends again, in this order:
+morselib checks the HaLow chip from its event loop once 90 s pass with no
+frame received, and at once after bus errors; a check that fails holds the event
+loop about 6 s (2 attempts of 3 tries at 1 s, derived). When a check fails, or
+the chip reports that it stopped, morselib pauses TX, reloads the chip's
+firmware and puts back what the node had in the chip. Under a mesh it sends
+again, in this order:
 
 - the chip interface as the mesh had it, at the same id: MESH on `-meshvif`
   (falling back to STA as at the start), STA elsewhere; then its TX status
-  watermark, health check interval, dynamic power-save timeout and power-save
-  mode;
+  watermark and the dynamic power-save timeout. The power-save mode comes
+  first and sends nothing: never to a MESH interface, and to a STA one only on
+  a change, which chip power save off never makes. The health check, started
+  right after the firmware reload, is started again between the two;
 - the channel (with TX power, duty cycle and MPSW), the four QoS queues, on a
   STA interface `BSS_BEACON_CONFIG` and the derived BSSID, `BSS_CONFIG`, the
   host beacon timer, and `MESH_CONFIG(START)`, beaconless on a MESH interface.
   The beacon template, RSN element included, is kept;
-- the last `AT+CRYPTOHOST` setting and the `AT+FRAG` threshold;
+- the last `AT+CRYPTOHOST` setting the chip took and the `AT+FRAG` threshold;
 - every peer's station record at its AID;
 - the group key at AID 0 (our MGTK under SAE, the shared key on a keyed open
   mesh), each peer's pairwise key where the chip holds pairwise keys (not on
@@ -686,21 +681,26 @@ The probe burst, `AT+CRYPTOHOST`, `AT+CHIPRESTART` and `AT+FRAG=` reach the
 driver only from the umac event loop, which runs the restart, so none reaches a
 driver being reloaded.
 
-`AT+CHIPRESTART` restarts the chip through the same path (a request the event
-loop finds with the driver stopped is dropped and counted `dropped`), and
-`AT+CHIPRESTART?` counts restarts and what they put back
+`AT+CHIPRESTART` restarts the chip through the same path: the next health
+check fails without asking the chip (a request the event loop finds with the
+health check not started, or its interval 0, is dropped and counted
+`dropped`), and `AT+CHIPRESTART?` counts restarts and what they put back
 ([AT reference](AT-Command-Reference#identity-and-lifecycle)). Host-tested
 (`test_simnode_restart*`, against a fake chip that loses everything when it
-boots). Measured on air on 2026-10-03 on `warthog-mesh-sae-meshvif` and
+boots). Measured on air on 2026-10-03 on chip firmware 1.17.6, on `warthog-mesh-sae-meshvif` and
 `warthog-mesh-sae-swccmp-meshvif` with two OpenMANET 1.8.0 Pis and a second
 Warthog: back in about 1.1 s (`restarts=1 mesh=1 sta=3`, `keys=7` with chip keys
 and 1 on swccmp, `keyfail=0 cmdfail=0`), USB up, no peer re-peered, the Pis'
 replay counters at 0, our group frames taken, pings Pi to Warthog and Warthog
-to Warthog 10/10 (one run 7/10); in a soak, 12 of 12 restarts on both builds,
-the `health` task at least 2356 bytes free of 4096 during a restart
+to Warthog 10/10 (one run 7/10); in a soak, 12 of 12 restarts on both builds.
+On 1.17.9 (2026-11-04, `warthog-mesh-sae-swccmp-meshvif` only): 4 of 4 back
+in 943-972 ms, `mesh` each time, `keyfail=0 cmdfail=0`, peers back within
+2.6 s and `AT+MPING` 3/3 after each.
+The check's failure path and the restart now run on the event loop
 ([Troubleshooting](Troubleshooting#task-stacks)). Not measured on air: a
 restart the chip starts itself (a failed health check or a bus error), a
-restore the chip refuses, a restart in client mode.
+restore the chip refuses, a restart in client mode, and on this base any build
+other than `warthog-mesh-sae-swccmp-meshvif`.
 
 ## Limits
 
